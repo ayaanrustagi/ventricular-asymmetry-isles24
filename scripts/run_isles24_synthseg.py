@@ -82,12 +82,12 @@ def stage(root: Path, subjects: list[str], work: Path) -> tuple[Path, Path]:
     return ct_dir, adc_dir
 
 
-def run(synthseg: Path, python: Path, images: Path, out: Path, ct: bool, threads: int) -> None:
+def run(synthseg: Path, python: Path, images: Path, out: Path, ct: bool, threads: int, crop: int) -> None:
     out.mkdir(parents=True, exist_ok=True)
     command = [
         str(python), str(synthseg / "scripts" / "commands" / "SynthSeg_predict.py"),
         "--i", str(images), "--o", str(out / "seg"), "--vol", str(out / "volumes.csv"),
-        "--v1", "--threads", str(threads),
+        "--v1", "--threads", str(threads), "--crop", str(crop),
     ]
     if ct:
         command.append("--ct")
@@ -102,15 +102,17 @@ def main() -> None:
     parser.add_argument("--synthseg", type=Path, required=True, help="SynthSeg repository checkout")
     parser.add_argument("--python", type=Path, required=True, help="interpreter with TensorFlow")
     parser.add_argument("--threads", type=int, default=4)
+    parser.add_argument("--crop", type=int, default=160,
+                        help="SynthSeg patch size; 160 is the crop its training scripts use, and keeps memory in 16 GB")
     parser.add_argument("--only", choices=("ct", "adc"))
     args = parser.parse_args()
 
     subjects = [s.strip() for s in args.subjects.read_text().splitlines() if s.strip()]
     ct_dir, adc_dir = stage(args.root, subjects, args.work)
     if args.only in (None, "ct"):
-        run(args.synthseg, args.python, ct_dir, args.work / "out" / "ct", ct=True, threads=args.threads)
+        run(args.synthseg, args.python, ct_dir, args.work / "out" / "ct", ct=True, threads=args.threads, crop=args.crop)
     if args.only in (None, "adc"):
-        run(args.synthseg, args.python, adc_dir, args.work / "out" / "adc", ct=False, threads=args.threads)
+        run(args.synthseg, args.python, adc_dir, args.work / "out" / "adc", ct=False, threads=args.threads, crop=args.crop)
 
 
 if __name__ == "__main__":
