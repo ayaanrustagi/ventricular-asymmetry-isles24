@@ -40,7 +40,8 @@ def read_volumes(path: Path) -> dict[str, tuple[float, float]]:
             name = Path(row["subject"]).name
             for suffix in (".nii.gz", ".nii", "_synthseg"):
                 name = name.removesuffix(suffix)
-            out[name] = (sum(float(row[k]) for k in LEFT), sum(float(row[k]) for k in RIGHT))
+            # SynthSeg writes volumes in cubic millimetres.
+            out[name] = (sum(float(row[k]) for k in LEFT) / 1000.0, sum(float(row[k]) for k in RIGHT) / 1000.0)
     return out
 
 

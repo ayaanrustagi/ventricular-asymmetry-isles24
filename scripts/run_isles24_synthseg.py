@@ -9,6 +9,14 @@ Admission CT is run with SynthSeg's CT intensity setting; follow-up ADC (as
 released, registered into admission CT space) is run as a generic MR contrast.
 Uses SynthSeg 1.0, the model distributed with the public repository.
 
+Each scan is first cropped to its own head bounding box, found from that scan
+alone (CT: the largest connected region above -300 HU; ADC: its nonzero
+support), with a 10 mm margin. Cropping removes only air and the scanner table.
+It is needed because SynthSeg holds a float64 posterior for every label over
+the whole 1 mm field of view, which on these 240 x 279 mm scans exceeds the
+memory of a 16 GB machine. The crop keeps each image's own affine, so outputs
+stay in scanner space.
+
 This script only stages inputs and invokes SynthSeg once per modality, so the
 network is loaded twice rather than once per scan. Volumes are read from the
 CSV SynthSeg writes.
@@ -17,9 +25,43 @@ CSV SynthSeg writes.
 from __future__ import annotations
 
 import argparse
-import os
 import subprocess
 from pathlib import Path
+
+import nibabel as nib
+import numpy as np
+from scipy import ndimage
+
+MARGIN_MM = 10.0
+CT_HEAD_HU = -300.0
+
+
+def head_box(data: np.ndarray, is_ct: bool, spacing: np.ndarray) -> tuple[slice, ...]:
+    """Bounding box of the head in this image alone, widened by MARGIN_MM."""
+    if is_ct:
+        labels, count = ndimage.label(data > CT_HEAD_HU)
+        if count == 0:
+            raise ValueError("no tissue above the CT head threshold")
+        sizes = ndimage.sum_labels(np.ones_like(labels), labels, index=np.arange(1, count + 1))
+        mask = labels == (int(np.argmax(sizes)) + 1)
+    else:
+        mask = data > 0
+    if not mask.any():
+        raise ValueError("empty head mask")
+    margin = np.ceil(MARGIN_MM / spacing).astype(int)
+    box = []
+    for axis, extent in enumerate(mask.shape):
+        hits = np.flatnonzero(mask.any(axis=tuple(a for a in range(mask.ndim) if a != axis)))
+        box.append(slice(max(0, hits[0] - margin[axis]), min(extent, hits[-1] + 1 + margin[axis])))
+    return tuple(box)
+
+
+def write_cropped(source: Path, target: Path, is_ct: bool) -> None:
+    image = nib.load(source)
+    data = np.asarray(image.dataobj, dtype=np.float32)
+    spacing = np.asarray(image.header.get_zooms()[:3], dtype=float)
+    cropped = image.slicer[head_box(data, is_ct, spacing)]
+    nib.save(cropped, target)
 
 
 def stage(root: Path, subjects: list[str], work: Path) -> tuple[Path, Path]:
@@ -32,11 +74,11 @@ def stage(root: Path, subjects: list[str], work: Path) -> tuple[Path, Path]:
             adc_dir / f"{subject}.nii.gz": root / "derivatives" / subject / "ses-02"
             / f"{subject}_ses-02_space-ncct_adc.nii.gz",
         }
-        for link, source in sources.items():
+        for target, source in sources.items():
             if not source.is_file():
                 raise SystemExit(f"missing {source}")
-            if not link.exists():
-                os.symlink(source, link)
+            if not target.exists():
+                write_cropped(source, target, is_ct=target.parent == ct_dir)
     return ct_dir, adc_dir
 
 
