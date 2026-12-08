@@ -1,0 +1,14 @@
+# Data and derived per-subject values are never committed.
+outputs/
+work/
+data/
+*.nii
+*.nii.gz
+*.csv
+*.json
+
+__pycache__/
+*.egg-info/
+.pytest_cache/
+.venv/
+.DS_Store
