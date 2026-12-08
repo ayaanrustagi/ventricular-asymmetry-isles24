@@ -12,6 +12,8 @@ Uses SynthSeg 1.0, the model distributed with the public repository.
 Each scan is first cropped to its own head bounding box, found from that scan
 alone (CT: the largest connected region above -300 HU; ADC: its nonzero
 support), with a 10 mm margin. Cropping removes only air and the scanner table.
+Non-finite voxels (NaN outside the field of view of registered ADC maps) are
+set to 0, the background value SynthSeg expects.
 It is needed because SynthSeg holds a float64 posterior for every label over
 the whole 1 mm field of view, which on these 240 x 279 mm scans exceeds the
 memory of a 16 GB machine. The crop keeps each image's own affine, so outputs
@@ -61,7 +63,13 @@ def write_cropped(source: Path, target: Path, is_ct: bool) -> None:
     data = np.asarray(image.dataobj, dtype=np.float32)
     spacing = np.asarray(image.header.get_zooms()[:3], dtype=float)
     cropped = image.slicer[head_box(data, is_ct, spacing)]
-    nib.save(cropped, target)
+    values = np.asarray(cropped.dataobj, dtype=np.float32)
+    # Registered ADC maps carry NaN outside the source field of view; a single
+    # NaN propagates through SynthSeg's resampling and empties the whole output.
+    clean = np.where(np.isfinite(values), values, np.float32(0.0))
+    header = cropped.header.copy()
+    header.set_data_dtype(np.float32)
+    nib.save(nib.Nifti1Image(clean, cropped.affine, header), target)
 
 
 def stage(root: Path, subjects: list[str], work: Path) -> tuple[Path, Path]:
